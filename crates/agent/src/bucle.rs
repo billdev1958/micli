@@ -1,6 +1,7 @@
 //! El bucle de intentos: orquesta agente y gates contra la máquina de
-//! estados de `core`. Toma control con el requerimiento en `TestRojo` y
-//! termina en `Aceptado` o `Bloqueado`; cada cambio de estado pasa por
+//! estados de `core`. Toma control con el requerimiento en `TestRojo` (o en
+//! `Implementando`, al reanudar uno que estuvo bloqueado) y termina en
+//! `Aceptado` o `Bloqueado`; cada cambio de estado pasa por
 //! `core::transition()`, así que violar el diagrama no compila... o no corre.
 
 use crate::AgentError;
@@ -17,6 +18,9 @@ use std::time::Duration;
 /// Todo lo que necesita el bucle para un requerimiento.
 #[derive(Debug)]
 pub struct PlanEjecucion<'a> {
+    /// Estado del requerimiento al tomar control: `TestRojo` para un ciclo
+    /// nuevo, o `Implementando` al reanudar tras `Desbloquear`.
+    pub estado_inicial: State,
     pub spec: &'a str,
     pub prompt_sistema: &'a PromptVersionado,
     pub gates: &'a [GateSpec],
@@ -81,19 +85,26 @@ fn aplicar(
     Ok(())
 }
 
-/// Ejecuta el ciclo completo de un requerimiento que ya está en `TestRojo`.
+/// Ejecuta el ciclo completo de un requerimiento que está en `TestRojo`, o
+/// lo reanuda si está en `Implementando` (bloqueado y luego desbloqueado por
+/// un humano). La reanudación arranca con presupuesto y contexto frescos: los
+/// intentos previos ya quedaron en el trace y no se le muestran al agente.
 pub fn ejecutar_requerimiento(
     plan: &PlanEjecucion<'_>,
     ejecutor: &mut dyn Ejecutor,
     gates: &mut dyn EjecutorGates,
 ) -> Result<InformeEjecucion, AgentError> {
-    let mut estado = State::TestRojo;
+    let mut estado = plan.estado_inicial;
     let mut transiciones = Vec::new();
     let mut intentos: Vec<IntentoRegistrado> = Vec::new();
     let mut control = ControlPresupuesto::nuevo(plan.presupuesto);
     let mut fallo_anterior: Option<ResumenFallo> = None;
 
-    aplicar(&mut estado, &mut transiciones, Event::IniciarImplementacion)?;
+    // Al reanudar ya se está en `Implementando`. Desde cualquier otro estado
+    // se intenta la transición y `core` rechaza las que no son `TestRojo`.
+    if estado != State::Implementando {
+        aplicar(&mut estado, &mut transiciones, Event::IniciarImplementacion)?;
+    }
 
     loop {
         if let Err(motivo) = control.permite_otro_intento() {

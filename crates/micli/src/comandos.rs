@@ -338,7 +338,8 @@ impl EjecutorGates for GatesEnSandbox {
 }
 
 /// `micli run`: ejecuta el bucle del agente para un requerimiento en
-/// `TestRojo` y persiste todo lo ocurrido en el trace. Con `usar_sandbox`,
+/// `TestRojo` (o lo reanuda desde `Implementando`, tras desbloquearlo) y
+/// persiste todo lo ocurrido en el trace. Con `usar_sandbox`,
 /// los gates corren aislados en Docker según `[sandbox]` de agent_rules.toml.
 pub fn run(
     proyecto: &Path,
@@ -399,10 +400,13 @@ pub fn run_con(
     let estado = *estados
         .get(id)
         .with_context(|| format!("`{id}` no está en el trace; corre `micli req add {id}`"))?;
-    if estado != State::TestRojo {
+    // `Implementando` solo se alcanza fuera de un `run` vía `Desbloquear`:
+    // es un requerimiento que se bloqueó a medio ciclo y un humano liberó.
+    if !matches!(estado, State::TestRojo | State::Implementando) {
         bail!(
             "`{id}` está en `{estado}`; para correr el agente debe estar en `TestRojo` \
-             (spec aprobada y test rojo confirmado)"
+             (spec aprobada y test rojo confirmado) o en `Implementando` \
+             (desbloqueado con `micli req avanzar {id} --evento desbloquear`)"
         );
     }
 
@@ -436,6 +440,7 @@ pub fn run_con(
     let spec_texto = format!("{}\n\n{}", spec.titulo, spec.spec);
 
     let plan = PlanEjecucion {
+        estado_inicial: estado,
         spec: &spec_texto,
         prompt_sistema: &prompt_sistema,
         gates: &gates_spec,
@@ -704,6 +709,59 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("TestRojo"), "{error}");
+    }
+
+    #[test]
+    fn run_reanuda_un_requerimiento_desbloqueado() {
+        let (_temp, proyecto) = proyecto_en_test_rojo();
+        // Los gates fallan hasta agotar el presupuesto: queda bloqueado
+        // desde `Implementando`.
+        let salida = run_con(
+            &proyecto,
+            "REQ-001",
+            &mut EjecutorMock { exito: true },
+            &mut GatesMock { pasan: false },
+        )
+        .unwrap();
+        assert!(salida.contains("BLOQUEADO"), "{salida}");
+        assert_eq!(
+            estado_actual(&proyecto, "REQ-001"),
+            State::Bloqueado {
+                desde: micli_core::ActiveState::Implementando
+            }
+        );
+
+        // Un humano corrige la causa y desbloquea; `run` debe poder seguir.
+        req_avanzar(&proyecto, "REQ-001", Event::Desbloquear).unwrap();
+        assert_eq!(estado_actual(&proyecto, "REQ-001"), State::Implementando);
+        let salida = run_con(
+            &proyecto,
+            "REQ-001",
+            &mut EjecutorMock { exito: true },
+            &mut GatesMock { pasan: true },
+        )
+        .unwrap();
+        assert!(salida.contains("ACEPTADO"), "{salida}");
+        assert_eq!(estado_actual(&proyecto, "REQ-001"), State::Aceptado);
+
+        let trace = Trace::abrir(rutas::dir_micli(&proyecto).join(rutas::ARCHIVO_TRACE)).unwrap();
+        trace.verificar().unwrap();
+        // La reanudación no repite `IniciarImplementacion`.
+        let inicios = trace
+            .entradas()
+            .unwrap()
+            .iter()
+            .filter(|e| {
+                matches!(
+                    &e.payload,
+                    Payload::Transicion {
+                        evento: Event::IniciarImplementacion,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(inicios, 1);
     }
 
     /// El proceso del agente no arranca (sin sesión, flag inválido, API caída).
