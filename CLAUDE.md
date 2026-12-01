@@ -26,8 +26,26 @@ bollard; regla #4 verificada inspeccionando `cuerpo_contenedor()`; tests
 reales `#[ignore]`, corren con `cargo test -p micli-sandbox -- --ignored`).
 El binario expone: `init`, `status` (avance con barras y por módulo),
 `dashboard` (multi-proyecto), `req add`/`req avanzar`,
-`run [--sandbox] [--permission-mode]`, `trace verify`, `db rebuild` y
-`ruflo init`/`ruflo sync`.
+`run [--sandbox] [--permission-mode]`, `trace verify`, `db rebuild`,
+`ruflo init`/`ruflo sync` y `audit <base>..<head> [--sandbox] [--sin-gates]`.
+
+Auditoría de commits ajenos (`audit`): revisa un rango de commits que no
+pasó por `micli run` (una rama de otra persona, un pull request) y sale con
+código 1 si hay hallazgos. Es determinista, sin LLM. Las reglas se leen del
+commit **base** (el rango no puede aflojar `agent_rules.toml` y medirse con
+sus propias reglas) y los cambios se miden desde el merge-base. Chequeos:
+rutas de `[protected]` tocadas, archivos de dependencias tocados, rutas de
+`[audit] immutable` modificadas o borradas, trace que no extiende al previo
+o cuya cadena no verifica, spec de un requerimiento ya aprobado que cambió,
+y los gates de la base corridos sobre una copia limpia del head (worktree
+temporal; con `--sandbox`, montada de solo lectura). `audit` solo reporta:
+aprobar un hallazgo legítimo es una revisión humana fuera de micli.
+
+Distribución: cada tag `vX.Y.Z` (que debe coincidir con la versión del
+workspace) publica un binario Linux x86_64 con su `.sha256`
+(`.github/workflows/release.yml`). Los proyectos objetivo lo descargan en su
+CI con la versión fija para correr `micli audit --sin-gates` en cada pull
+request.
 
 Integración con ruflo (validada E2E contra ruflo v3.34.0): `micli ruflo
 init` corre `npx --yes ruflo@latest init --no-global` en el proyecto y
@@ -40,8 +58,11 @@ cargan el MCP de ruflo vía el `.mcp.json` que ruflo genera.
 Pendientes conocidos (mejoras, no fases): checkpoints de git por transición,
 hooks de Claude Code generados por `init` (regla `protected` en proyectos
 objetivo, hoy solo mecánica en este repo), el agente mismo dentro del
-sandbox (hoy solo los gates), gate de baseline de tests (regla #2) y DB
-índice global como caché del dashboard (hoy lee cada trace directo).
+sandbox (hoy solo los gates), gate de baseline de tests (regla #2), DB
+índice global como caché del dashboard (hoy lee cada trace directo), y en
+`audit`: sellar el commit en cada `GateResultado` y decidir con qué imagen
+de sandbox se audita un rango que cambia dependencias (la de la base no
+trae los módulos nuevos).
 
 Plan de fases: 0 bootstrap → 1 `core` → 2 `manifest` + `trace` + `store` →
 3 CLI mínimo (`init`, `status`, `trace verify`) → 4 `agent` → 5 `sandbox` →
@@ -95,11 +116,13 @@ crates/
   store/        # proyección SQLite derivada del trace, siempre reconstruible
   sandbox/      # ejecución aislada en Docker vía bollard, imagen por proyecto
   agent/        # integración con Claude Code (modo no interactivo, hooks)
+  audit/        # auditoría determinista de un rango de commits (git por CLI)
 ```
 
 Reglas de dependencia entre crates: `core` no depende de nadie del workspace.
 `micli` es el único que conoce a todos. `sandbox`, `trace`, `manifest`,
-`store` y `agent` solo dependen de `core`. No introducir dependencias
+`store` y `agent` solo dependen de `core`; `audit` no depende de ningún
+crate del workspace (recibe datos planos). No introducir dependencias
 circulares.
 
 ## Máquina de estados (corazón del sistema)

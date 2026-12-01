@@ -56,6 +56,10 @@ pub struct ConfigSandbox {
     pub imagen: String,
     pub red: Red,
     pub dir_proyecto: PathBuf,
+    /// Monta el proyecto sin permiso de escritura: lo que corre dentro puede
+    /// leer el código pero no modificarlo. Lo usa la auditoría, donde un
+    /// gate no debe poder alterar el árbol que está verificando.
+    pub solo_lectura: bool,
     /// Tope duro por ejecución: al agotarse se mata el contenedor.
     pub timeout: Duration,
 }
@@ -93,8 +97,9 @@ pub fn cuerpo_contenedor(config: &ConfigSandbox, cmd: &str) -> ContainerCreateBo
         env: Some(Vec::new()),
         host_config: Some(HostConfig {
             binds: Some(vec![format!(
-                "{}:{WORKSPACE}",
-                ruta_bind(&config.dir_proyecto)
+                "{}:{WORKSPACE}{}",
+                ruta_bind(&config.dir_proyecto),
+                if config.solo_lectura { ":ro" } else { "" }
             )]),
             network_mode: Some(config.red.network_mode().to_owned()),
             privileged: Some(false),
@@ -217,6 +222,7 @@ mod tests {
             imagen: "python:3.12-slim".to_owned(),
             red,
             dir_proyecto: PathBuf::from("C:/dev/proyecto"),
+            solo_lectura: false,
             timeout: Duration::from_secs(60),
         }
     }
@@ -254,6 +260,18 @@ mod tests {
         let cuerpo = cuerpo_contenedor(&cfg, "pytest");
         let binds = cuerpo.host_config.unwrap().binds.unwrap();
         assert_eq!(binds, vec![r"C:\dev\proyecto:/workspace".to_owned()]);
+    }
+
+    #[test]
+    fn solo_lectura_monta_el_proyecto_sin_permiso_de_escritura() {
+        let mut cfg = config(Red::None);
+        cfg.solo_lectura = true;
+        let binds = cuerpo_contenedor(&cfg, "pytest")
+            .host_config
+            .unwrap()
+            .binds
+            .unwrap();
+        assert_eq!(binds, vec!["C:/dev/proyecto:/workspace:ro".to_owned()]);
     }
 
     #[test]

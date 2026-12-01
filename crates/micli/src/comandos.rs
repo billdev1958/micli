@@ -95,7 +95,7 @@ pub(crate) fn cargar_proyecto(proyecto: &Path) -> anyhow::Result<AgentRules> {
 }
 
 /// Reproduce el trace y devuelve el estado actual de cada requerimiento.
-fn estados_desde_trace(
+pub(crate) fn estados_desde_trace(
     entradas: &[TraceEntry],
 ) -> (HashMap<String, State>, HashMap<String, String>) {
     let mut estados: HashMap<String, State> = HashMap::new();
@@ -308,8 +308,35 @@ pub fn req_avanzar(proyecto: &Path, id: &str, evento: Event) -> anyhow::Result<S
 
 /// Adaptador: corre los gates dentro del sandbox de Docker. Vive aquí porque
 /// `sandbox` solo depende de `core` y no conoce el trait de `agent`.
-struct GatesEnSandbox {
+pub(crate) struct GatesEnSandbox {
     sandbox: micli_sandbox::Sandbox,
+}
+
+/// Arma el ejecutor de gates en Docker según `[sandbox]` de las reglas,
+/// montando `dir` como workspace.
+pub(crate) fn gates_en_sandbox(
+    reglas: &AgentRules,
+    dir: &Path,
+    solo_lectura: bool,
+) -> anyhow::Result<GatesEnSandbox> {
+    let sb = reglas
+        .sandbox
+        .clone()
+        .context("agent_rules.toml no tiene sección [sandbox]; agrégala o corre sin --sandbox")?;
+    let timeout_seg = reglas.budget.map_or(30 * 60, |b| b.max_minutes * 60);
+    let config = micli_sandbox::ConfigSandbox {
+        imagen: sb.image,
+        red: match sb.network {
+            micli_manifest::SandboxNetwork::None => micli_sandbox::Red::None,
+            micli_manifest::SandboxNetwork::Bridge => micli_sandbox::Red::Bridge,
+        },
+        dir_proyecto: dir.canonicalize()?,
+        solo_lectura,
+        timeout: Duration::from_secs(timeout_seg),
+    };
+    Ok(GatesEnSandbox {
+        sandbox: micli_sandbox::Sandbox::nuevo(config)?,
+    })
 }
 
 impl EjecutorGates for GatesEnSandbox {
@@ -360,22 +387,9 @@ pub fn run(
     }
 
     let reglas = cargar_proyecto(proyecto)?;
-    let sb = reglas
-        .sandbox
-        .context("agent_rules.toml no tiene sección [sandbox]; agrégala o corre sin --sandbox")?;
-    let timeout_seg = reglas.budget.map_or(30 * 60, |b| b.max_minutes * 60);
-    let config = micli_sandbox::ConfigSandbox {
-        imagen: sb.image,
-        red: match sb.network {
-            micli_manifest::SandboxNetwork::None => micli_sandbox::Red::None,
-            micli_manifest::SandboxNetwork::Bridge => micli_sandbox::Red::Bridge,
-        },
-        dir_proyecto: proyecto.canonicalize()?,
-        timeout: Duration::from_secs(timeout_seg),
-    };
-    let mut gates = GatesEnSandbox {
-        sandbox: micli_sandbox::Sandbox::nuevo(config)?,
-    };
+    // El agente escribe en el proyecto y algunos gates dejan artefactos:
+    // en `run` el montaje sigue siendo de lectura y escritura.
+    let mut gates = gates_en_sandbox(&reglas, proyecto, false)?;
     run_con(proyecto, id, &mut ejecutor, &mut gates)
 }
 

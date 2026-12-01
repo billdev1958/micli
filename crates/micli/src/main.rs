@@ -2,6 +2,7 @@
 //! terminal. Único crate del workspace con permiso de imprimir.
 #![allow(clippy::print_stdout)]
 
+mod auditoria;
 mod avance;
 mod comandos;
 mod ruflo;
@@ -9,6 +10,7 @@ mod rutas;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use micli_manifest::Perfil;
+use std::process::ExitCode;
 
 #[derive(Parser)]
 #[command(
@@ -54,6 +56,20 @@ enum Comando {
         /// Modo de permisos que se pasa a Claude Code (p. ej. acceptEdits)
         #[arg(long)]
         permission_mode: Option<String>,
+    },
+    /// Audita un rango de commits contra las reglas del commit base, sin LLM
+    ///
+    /// Sale con código 1 si hay hallazgos. Las reglas (`agent_rules.toml`) se
+    /// leen de <base>, nunca de <head>.
+    Audit {
+        /// Rango a auditar, como `<base>..<head>` (p. ej. `origin/main..HEAD`)
+        rango: String,
+        /// Corre los gates aislados en Docker, con el código montado de solo lectura
+        #[arg(long)]
+        sandbox: bool,
+        /// Solo los chequeos sobre el diff; no corre los gates
+        #[arg(long)]
+        sin_gates: bool,
     },
     /// Integración con ruflo (orquestador MCP para Claude Code)
     Ruflo {
@@ -147,9 +163,10 @@ impl From<PerfilArg> for Perfil {
     }
 }
 
-fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<ExitCode> {
     let cli = Cli::parse();
     let cwd = std::env::current_dir()?;
+    let mut codigo = ExitCode::SUCCESS;
     let salida = match cli.comando {
         Comando::Init { profile, name } => comandos::init(&cwd, name, profile.into())?,
         Comando::Status => comandos::status(&cwd)?,
@@ -166,6 +183,17 @@ fn main() -> anyhow::Result<()> {
             sandbox,
             permission_mode,
         } => comandos::run(&cwd, &id, &agente, sandbox, permission_mode)?,
+        Comando::Audit {
+            rango,
+            sandbox,
+            sin_gates,
+        } => {
+            let auditoria = auditoria::audit(&cwd, &rango, sandbox, sin_gates)?;
+            if !auditoria.limpia {
+                codigo = ExitCode::from(1);
+            }
+            auditoria.texto
+        }
         Comando::Ruflo {
             comando: ComandoRuflo::Init,
         } => ruflo::init(&cwd)?,
@@ -180,5 +208,5 @@ fn main() -> anyhow::Result<()> {
         } => comandos::db_rebuild(&cwd)?,
     };
     println!("{salida}");
-    Ok(())
+    Ok(codigo)
 }

@@ -1,0 +1,54 @@
+# Publica un binario de micli por cada tag `vX.Y.Z`.
+#
+# Los proyectos objetivo lo descargan en su CI con la versión fija (p. ej.
+# para correr `micli audit` en cada pull request) en lugar de compilar micli
+# cada vez. El tag debe coincidir con la versión del workspace.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Binario Linux x86_64
+    # La imagen más antigua disponible: el binario enlaza contra su glibc y
+    # así corre también en runners más nuevos.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env:
+      TARGET: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.95.0
+      - uses: Swatinem/rust-cache@v2
+      - name: El tag coincide con la versión del workspace
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 --locked \
+            | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "micli"))')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "El tag $GITHUB_REF_NAME no coincide con la versión v$version de Cargo.toml" >&2
+            exit 1
+          fi
+      - name: Tests
+        run: cargo test --workspace --locked
+      - name: Compilar
+        run: cargo build --release --locked -p micli
+      - name: Empaquetar
+        run: |
+          asset="micli-${GITHUB_REF_NAME}-${TARGET}.tar.gz"
+          tar -czf "$asset" -C target/release micli
+          sha256sum "$asset" > "$asset.sha256"
+          echo "ASSET=$asset" >> "$GITHUB_ENV"
+      - name: Publicar el release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "$ASSET" "$ASSET.sha256" --title "micli $GITHUB_REF_NAME" --generate-notes
