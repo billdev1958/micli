@@ -148,7 +148,10 @@ fn bloque_micli(reglas: &AgentRules) -> String {
         let _ = writeln!(b);
     }
 
-    if !reglas.protected.paths.is_empty() || !reglas.protected.dependency_files.is_empty() {
+    if !reglas.protected.paths.is_empty()
+        || !reglas.protected.dependency_files.is_empty()
+        || !reglas.audit.immutable.is_empty()
+    {
         let _ = writeln!(b, "## Rutas protegidas\n");
         for ruta in &reglas.protected.paths {
             let _ = writeln!(b, "- NO tocar: `{ruta}`");
@@ -157,6 +160,12 @@ fn bloque_micli(reglas: &AgentRules) -> String {
             let _ = writeln!(
                 b,
                 "- `{archivo}`: editar dependencias requiere aprobación humana explícita"
+            );
+        }
+        for ruta in &reglas.audit.immutable {
+            let _ = writeln!(
+                b,
+                "- `{ruta}`: solo se agregan archivos nuevos; NO modificar ni borrar los existentes"
             );
         }
         let _ = writeln!(b);

@@ -9,6 +9,7 @@ publish.workspace = true
 anyhow = { workspace = true }
 clap = { workspace = true }
 micli-agent = { workspace = true }
+micli-audit = { workspace = true }
 micli-core = { workspace = true }
 micli-manifest = { workspace = true }
 micli-sandbox = { workspace = true }

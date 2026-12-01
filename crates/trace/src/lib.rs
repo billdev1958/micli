@@ -110,41 +110,57 @@ impl Trace {
 
     /// Lee y deserializa todas las entradas, sin verificar la cadena.
     pub fn entradas(&self) -> Result<Vec<TraceEntry>, TraceError> {
-        let contenido = match fs::read_to_string(&self.path) {
-            Ok(c) => c,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(e.into()),
-        };
-        let mut entradas = Vec::new();
-        for linea in contenido.lines().filter(|l| !l.trim().is_empty()) {
-            entradas.push(serde_json::from_str(linea)?);
+        match fs::read_to_string(&self.path) {
+            Ok(contenido) => parsear(&contenido),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(e.into()),
         }
-        Ok(entradas)
     }
 
     /// Verifica la cadena completa: secuencia consecutiva desde 0, enlace de
     /// `prev_hash` y hash de cada entrada. Devuelve cuántas entradas verificó.
     pub fn verificar(&self) -> Result<u64, TraceError> {
-        let mut esperada: u64 = 0;
-        let mut prev_hash = GENESIS_HASH.to_owned();
-        for entrada in self.entradas()? {
-            if entrada.seq != esperada {
-                return Err(TraceError::SeqInvalida {
-                    esperada,
-                    encontrada: entrada.seq,
-                });
-            }
-            if entrada.prev_hash != prev_hash {
-                return Err(TraceError::EnlaceRoto { seq: entrada.seq });
-            }
-            if entrada.calcular_hash()? != entrada.hash {
-                return Err(TraceError::HashCorrupto { seq: entrada.seq });
-            }
-            prev_hash = entrada.hash;
-            esperada += 1;
-        }
-        Ok(esperada)
+        verificar_entradas(self.entradas()?)
     }
+}
+
+/// Deserializa el contenido de un trace (una entrada JSON por línea), sin
+/// verificar la cadena. Sirve para leer el trace de otro commit sin tenerlo
+/// en disco.
+pub fn parsear(contenido: &str) -> Result<Vec<TraceEntry>, TraceError> {
+    let mut entradas = Vec::new();
+    for linea in contenido.lines().filter(|l| !l.trim().is_empty()) {
+        entradas.push(serde_json::from_str(linea)?);
+    }
+    Ok(entradas)
+}
+
+/// Verifica la cadena de un trace dado como texto; mismas comprobaciones que
+/// [`Trace::verificar`].
+pub fn verificar_contenido(contenido: &str) -> Result<u64, TraceError> {
+    verificar_entradas(parsear(contenido)?)
+}
+
+fn verificar_entradas(entradas: Vec<TraceEntry>) -> Result<u64, TraceError> {
+    let mut esperada: u64 = 0;
+    let mut prev_hash = GENESIS_HASH.to_owned();
+    for entrada in entradas {
+        if entrada.seq != esperada {
+            return Err(TraceError::SeqInvalida {
+                esperada,
+                encontrada: entrada.seq,
+            });
+        }
+        if entrada.prev_hash != prev_hash {
+            return Err(TraceError::EnlaceRoto { seq: entrada.seq });
+        }
+        if entrada.calcular_hash()? != entrada.hash {
+            return Err(TraceError::HashCorrupto { seq: entrada.seq });
+        }
+        prev_hash = entrada.hash;
+        esperada += 1;
+    }
+    Ok(esperada)
 }
 
 #[cfg(test)]
@@ -262,6 +278,30 @@ mod tests {
 
         let error = Trace::abrir(&path).unwrap().verificar().unwrap_err();
         assert!(matches!(error, TraceError::HashCorrupto { seq: 1 }));
+    }
+
+    #[test]
+    fn verificar_contenido_valida_un_trace_dado_como_texto() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("trace.jsonl");
+        let mut trace = Trace::abrir(&path).unwrap();
+        for n in 0..3 {
+            trace.append(payload_creacion(n)).unwrap();
+        }
+        let contenido = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(verificar_contenido(&contenido).unwrap(), 3);
+        assert_eq!(parsear(&contenido).unwrap(), trace.entradas().unwrap());
+        assert_eq!(verificar_contenido("").unwrap(), 0);
+
+        let alterado = contenido.replace("Requerimiento 1", "Requerimiento X");
+        assert!(matches!(
+            verificar_contenido(&alterado),
+            Err(TraceError::HashCorrupto { seq: 1 })
+        ));
+        assert!(matches!(
+            verificar_contenido("esto no es json"),
+            Err(TraceError::Json(_))
+        ));
     }
 
     #[test]

@@ -839,6 +839,7 @@ dependencies = [
  "anyhow",
  "clap",
  "micli-agent",
+ "micli-audit",
  "micli-core",
  "micli-manifest",
  "micli-sandbox",
@@ -856,6 +857,15 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "micli-audit"
+version = "0.1.0"
+dependencies = [
+ "proptest",
  "tempfile",
  "thiserror",
 ]

@@ -8,6 +8,7 @@ members = [
     "crates/store",
     "crates/sandbox",
     "crates/agent",
+    "crates/audit",
 ]
 
 [workspace.package]
@@ -32,6 +33,7 @@ proptest = "1.7"
 tempfile = "3"
 
 micli-agent = { path = "crates/agent", version = "0.1.0" }
+micli-audit = { path = "crates/audit", version = "0.1.0" }
 micli-core = { path = "crates/core", version = "0.1.0" }
 micli-manifest = { path = "crates/manifest", version = "0.1.0" }
 micli-sandbox = { path = "crates/sandbox", version = "0.1.0" }

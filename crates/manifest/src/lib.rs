@@ -11,7 +11,7 @@ mod rules;
 pub use registry::{RegisteredProject, Registry};
 pub use requirements::{RequirementSpec, RequirementsFile};
 pub use rules::{
-    AgentRules, Budget, Gate, Perfil, ProjectInfo, Protected, SandboxConfig, SandboxNetwork,
+    AgentRules, Audit, Budget, Gate, Perfil, ProjectInfo, Protected, SandboxConfig, SandboxNetwork,
 };
 
 /// Errores de carga y validación de manifests.

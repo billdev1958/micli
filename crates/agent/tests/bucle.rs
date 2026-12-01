@@ -110,6 +110,7 @@ fn correr(
     let sistema = PromptVersionado::desde_texto("prompt de sistema".to_owned());
     let dir = PathBuf::from(".");
     let plan = PlanEjecucion {
+        estado_inicial: State::TestRojo,
         spec: "implementar suma",
         prompt_sistema: &sistema,
         gates: gates_spec,
@@ -143,6 +144,73 @@ fn acepta_al_primer_intento_si_los_gates_pasan() {
             micli_core::Event::AprobarGates,
         ]
     );
+}
+
+/// Corre el bucle desde un estado inicial arbitrario, sin desempaquetar.
+fn correr_desde(
+    estado_inicial: State,
+    ejecutor: &mut EjecutorMock,
+    gates: &mut GatesMock,
+) -> Result<InformeEjecucion, AgentError> {
+    let sistema = PromptVersionado::desde_texto("prompt de sistema".to_owned());
+    let gates_spec = gate_requerido();
+    let dir = PathBuf::from(".");
+    let plan = PlanEjecucion {
+        estado_inicial,
+        spec: "implementar suma",
+        prompt_sistema: &sistema,
+        gates: &gates_spec,
+        presupuesto: presupuesto_amplio(),
+        dir_trabajo: &dir,
+    };
+    ejecutar_requerimiento(&plan, ejecutor, gates)
+}
+
+#[test]
+fn reanuda_desde_implementando_sin_repetir_el_inicio() {
+    let mut ejecutor = EjecutorMock::nuevo(vec![true, true]);
+    let mut gates = GatesMock::nuevo(vec![false, true]);
+    let informe = correr_desde(State::Implementando, &mut ejecutor, &mut gates).unwrap();
+
+    assert_eq!(informe.desenlace, Desenlace::Aceptado);
+    assert_eq!(informe.estado_final, State::Aceptado);
+    // Presupuesto y escalado frescos: la reanudación empieza en el intento 1.
+    assert_eq!(informe.intentos.len(), 2);
+    assert_eq!(informe.intentos[0].numero, 1);
+    assert_eq!(informe.intentos[0].estrategia, Estrategia::Directo);
+    let eventos: Vec<_> = informe.transiciones.iter().map(|t| t.evento).collect();
+    assert_eq!(
+        eventos,
+        vec![
+            micli_core::Event::EnviarAVerificacion,
+            micli_core::Event::FallarGate,
+            micli_core::Event::EnviarAVerificacion,
+            micli_core::Event::AprobarGates,
+        ]
+    );
+    assert_eq!(informe.transiciones[0].desde, State::Implementando);
+}
+
+#[test]
+fn rechaza_estados_iniciales_que_no_admiten_implementacion() {
+    for estado in [
+        State::Draft,
+        State::SpecAprobada,
+        State::Verificando,
+        State::Aceptado,
+        State::Bloqueado {
+            desde: ActiveState::Implementando,
+        },
+    ] {
+        let mut ejecutor = EjecutorMock::nuevo(vec![true]);
+        let mut gates = GatesMock::nuevo(vec![true]);
+        let resultado = correr_desde(estado, &mut ejecutor, &mut gates);
+        assert!(resultado.is_err(), "{estado} no debe poder ejecutarse");
+        assert!(
+            ejecutor.prompts.is_empty(),
+            "{estado}: el agente no debe correr"
+        );
+    }
 }
 
 #[test]
@@ -270,6 +338,7 @@ fn si_el_agente_no_arranca_no_consume_intentos_ni_bloquea() {
     let gates_spec = gate_requerido();
     let dir = PathBuf::from(".");
     let plan = PlanEjecucion {
+        estado_inicial: State::TestRojo,
         spec: "implementar suma",
         prompt_sistema: &sistema,
         gates: &gates_spec,

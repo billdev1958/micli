@@ -15,6 +15,7 @@ fn sandbox(dir: &std::path::Path, timeout: Duration) -> Sandbox {
         imagen: "alpine:3".to_owned(),
         red: Red::None,
         dir_proyecto: dir.to_path_buf(),
+        solo_lectura: false,
         timeout,
     })
     .unwrap()

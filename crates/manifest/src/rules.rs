@@ -52,6 +52,23 @@ pub struct Protected {
     pub dependency_files: Vec<String>,
 }
 
+/// Sección `[audit]`: reglas que solo aplican al auditar un rango de commits
+/// (`micli audit`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Audit {
+    /// Globs de rutas donde solo se agregan archivos nuevos: modificar o
+    /// borrar uno existente es un hallazgo (p. ej. migraciones ya aplicadas).
+    #[serde(default)]
+    pub immutable: Vec<String>,
+}
+
+impl Audit {
+    fn es_vacio(&self) -> bool {
+        self.immutable.is_empty()
+    }
+}
+
 /// Red disponible dentro del sandbox.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -93,6 +110,9 @@ pub struct AgentRules {
     pub sandbox: Option<SandboxConfig>,
     #[serde(default)]
     pub budget: Option<Budget>,
+    /// Opcional y sin efecto si está vacía; no se escribe en las plantillas.
+    #[serde(default, skip_serializing_if = "Audit::es_vacio")]
+    pub audit: Audit,
 }
 
 impl AgentRules {
@@ -206,6 +226,7 @@ impl AgentRules {
                 max_attempts: 5,
                 max_minutes: 30,
             }),
+            audit: Audit::default(),
         }
     }
 }
@@ -284,6 +305,41 @@ mod tests {
         assert_eq!(reglas.protected, Protected::default());
         assert!(reglas.sandbox.is_none());
         assert!(reglas.budget.is_none());
+        assert_eq!(reglas.audit, Audit::default());
+    }
+
+    #[test]
+    fn la_seccion_audit_declara_rutas_inmutables_y_roundtripea() {
+        let reglas = AgentRules::parse(
+            r#"
+            version = 1
+            [project]
+            name = "demo"
+            profile = "go"
+            [audit]
+            immutable = ["migrations/*.sql"]
+        "#,
+        )
+        .unwrap();
+        assert_eq!(reglas.audit.immutable, vec!["migrations/*.sql"]);
+        let releida = AgentRules::parse(&toml::to_string_pretty(&reglas).unwrap()).unwrap();
+        assert_eq!(releida, reglas);
+
+        // Vacía no se serializa: las plantillas existentes no cambian.
+        let plantilla = AgentRules::plantilla("demo".to_owned(), Perfil::Go);
+        assert!(
+            !toml::to_string_pretty(&plantilla)
+                .unwrap()
+                .contains("audit")
+        );
+
+        // Un campo desconocido dentro de [audit] se rechaza.
+        assert!(
+            AgentRules::parse(
+                "version = 1\n[project]\nname = \"demo\"\nprofile = \"go\"\n[audit]\nintruso = 1\n"
+            )
+            .is_err()
+        );
     }
 
     #[test]
